@@ -4,27 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>NAVE 16 - Beat'em Up 16-Bits</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%228%22 fill=%22%231b1238%22/><path d=%22M12 16h40v32H12z%22 fill=%22%23ffdf37%22/><path d=%22M20 24h24v16H20z%22 fill=%22%23168fe5%22/></svg>"> 
 <style>
   *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#09051a;color:#fff;font-family:"Courier New",monospace}
-  canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated;image-rendering:-moz-crisp-edges;cursor:crosshair}
+  canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated;image-rendering:-moz-crisp-edges;cursor:crosshair;touch-action:none}
   #hint{position:fixed;left:10px;bottom:8px;opacity:.25;font-size:10px;pointer-events:none}
+  #touch{display:none;position:fixed;inset:0;pointer-events:none;z-index:5}
+  .pad,.act{position:absolute;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+  .pad{left:18px;bottom:18px;width:150px;height:150px}
+  .pad b,.act b{position:absolute;width:50px;height:50px;border:2px solid #aefcff;border-radius:10px;background:#14264dcc;color:#fff;text-align:center;line-height:46px;font:900 20px monospace}
+  .pad .up{left:50px;top:0}.pad .down{left:50px;bottom:0}.pad .left{left:0;top:50px}.pad .right{right:0;top:50px}
+  .act{right:18px;bottom:20px;width:170px;height:150px}
+  .act b{border-radius:50%;border-color:#ffdf37}.act .hit{right:55px;bottom:0}.act .jump{right:0;bottom:55px}.act .kick{right:55px;top:0}
+  @media(pointer:coarse),(max-width:900px){#touch{display:block}#hint{display:none}}
 </style>
 </head>
 <body>
 <canvas id="game"></canvas><div id="hint">P1 WASD/J/K/L · P2 flechas/Numpad</div>
+<div id="touch">
+  <div class="pad" data-player="0"><b class="up" data-key="KeyW">▲</b><b class="down" data-key="KeyS">▼</b><b class="left" data-key="KeyA">◀</b><b class="right" data-key="KeyD">▶</b></div>
+  <div class="act"><b class="hit" data-key="KeyJ">A</b><b class="jump" data-key="KeyK">J</b><b class="kick" data-key="KeyL">B</b></div>
+</div>
 <script>
 'use strict';
 const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
 let W=1280,H=720,DPR=1;
 function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(DPR,0,0,DPR,0,0);ctx.imageSmoothingEnabled=false}addEventListener('resize',resize);resize();
 const keys={},just={};addEventListener('keydown',e=>{if(!keys[e.code])just[e.code]=true;keys[e.code]=true;if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault()});addEventListener('keyup',e=>{keys[e.code]=false});
+for(const el of document.querySelectorAll('[data-key]')){const code=el.dataset.key;const press=e=>{e.preventPreventDefault?.();e.preventDefault();if(!keys[code])just[code]=true;keys[code]=true;if(state===states.MENU&&code==='KeyJ'){initAudio();state=states.SELECT}else if(state===states.SELECT&&code==='KeyJ')resetGame();else if(state===states.GAMEOVER&&code==='KeyJ')state=states.MENU};const release=e=>{e.preventDefault();keys[code]=false};el.addEventListener('pointerdown',press);el.addEventListener('pointerup',release);el.addEventListener('pointercancel',release);el.addEventListener('pointerleave',release)}
 let audio,noiseBuf,beat=0,last=performance.now(),time=0,shake=0,flash=0;
-function initAudio(){if(audio)return;audio=new (window.AudioContext||window.webkitAudioContext)();noiseBuf=audio.createBuffer(1,audio.sampleRate*.2,audio.sampleRate);let d=noiseBuf.getData;if(d){}const data=noiseBuf.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*(1-i/data.length)}
+function initAudio(){if(audio)return;audio=new (window.AudioContext||window.webkitAudioContext)();noiseBuf=audio.createBuffer(1,audio.sampleRate*.2,audio.sampleRate);const data=noiseBuf.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*(1-i/data.length)}
 function tone(f,d=.08,t='square',v=.08,slide=0){if(!audio)return;let o=audio.createOscillator(),g=audio.createGain();o.type=t;o.frequency.setValueAtTime(f,audio.currentTime);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),audio.currentTime+d);g.gain.setValueAtTime(v,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+d)}
-function noise(d=.07,v=.12){if(!audio)return;let s=audio.createBufferSource(),g=audio.createGain(),f=audio.createBiquadFilter();s.buffer=noiseBuf;f.type='lowpass';f.frequency.value=900;g.gain.setValueAtTime(v,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);s.connect(f).connect(g).connect(gainDestination);s.start()}
-// gainDestination is a tiny stable AudioNode alias
-const gainDestination={};
-// Rebind noise safely after AudioContext exists
 function noise(d=.07,v=.12){if(!audio)return;let s=audio.createBufferSource(),g=audio.createGain(),f=audio.createBiquadFilter();s.buffer=noiseBuf;f.type='lowpass';f.frequency.value=900;g.gain.setValueAtTime(v,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);s.connect(f).connect(g).connect(audio.destination);g.gain.value=v;s.start()}
 function music(){if(!audio)return;let seq=[110,110,147,110,196,147,165,147,110,110,220,196,147,165,147,196];beat+=1/60;if(beat>0.13){beat=0;let n=seq[Math.floor(time*7.7)%seq.length];tone(n,.055,'square',.018)}}
 
@@ -38,7 +48,7 @@ let players=[];
 function spawners(){spawnWave();}
 let enemies=[],props=[],effects=[],items=[];
 function spawnEnemy(type,x,y){let boss=type==='boss';enemies.push({type,x,y,z:0,vz:0,life:boss?350:boss?350:(type==='fast'?45:70),maxLife:boss?350:(type==='fast'?45:70),stun:0,hitFlash:0,attack:0,walk:0,facing:-1,speed:boss?55:(type==='fast'?90:62),vx:0,vy:0,grabbed:0,dead:false,knock:0})}
-function spawnWave(){enemies=[];let n=stage===3?1:(4+stage*2);if(zone===2){for(let i=0;i<n;i++)spawnEnemy(i%4===0?'fast':'basic',rnd(900,1220),rnd(470,625));if(stage===3)spawnEnemy('boss',1100,520)}else{for(let i=0;i<n;i++)spawnEnemy(i%3===0?'fast':'basic',rnd(850,1200),rnd(470,625));}}
+function spawnWave(){enemies=[];let n=3+stage*2+zone;if(zone===2&&stage===3){spawnEnemy('boss',1100,520);n=Math.min(n,3)}for(let i=0;i<n;i++)spawnEnemy(i%4===0?'fast':'basic',rnd(850,1220),rnd(470,625));}
 
 function resetGame(){stage=1;zone=0;gameTime=0;clearTimer=0;players=[makePlayer(0,260,menuCursor)];if(mode===2)players.push(makePlayer(1,330,menuCursor===0?1:0));props=[];for(let i=0;i<8;i++)props.push({type:'barrel',x:350+i*140,rnd:rnd(0,1),y:rnd(480,620),hp:2,broken:false});spawnWave();state=states.GAME;initAudio();if(audio&&audio.state==='suspended')audio.resume()}
 
@@ -69,9 +79,9 @@ rect(-19,0,14,38,p.ch===0?'#1c64a9':'#17182d');rect(6,0,14,38,p.ch===0?'#1c64a9'
 // body
 rect(-28,-48,56,52,p.ch===0?'#168fe5':'#f2a900');rect(-28,-48,56,10,p.ch===0?'#4ac9ff':'#ffe43b');rect(-32,-40,10,34,'#d99a63');rect(22,-40,10,34,'#d99a63');
 // arms / attack
-let atk=p.attack>0;rect(-40,-38,16,42,atk&&p.attackKind==='punch'?'#ffda9e':'#d99a63');if(atk&&p.attackKind==='punch'){rect(18,-38,30+p.combo*7,-?0:0:0,'#d99a63')}
+let atk=p.attack>0;
 // corrected arms
-ctx.fillStyle='#d99a63';ctx.fillRect(-38,-35,14,38);ctx.fillRect(atk?18:-20,-35,atk?(32+p.combo*7):14,18);
+ctx.fillStyle=atk&&p.attackKind==='kick'?'#ffe0ad':'#d99a63';ctx.fillRect(-38,-35,14,38);ctx.fillRect(atk?(18+p.combo*2):-20,-35,atk?(32+p.combo*7):14,18);
 // head/hair
 rect(-19,-82,38,38,'#d99a63');rect(-23,-88,46,13,p.ch===0?'#ffe35a':'#ffe24d');if(p.ch===0){rect(-20,-95,10,20,'#ffe35a');rect(-8,-98,12,20,'#ffe35a');rect(5,-94,14,15,'#ffe35a')}else{rect(-25,-92,50,10,'#ffe24d');rect(-28,-82,8,34,'#ffe24d')};if(p.ch===1){rect(-28,-50,56,7,'#d92649')}
 rect(-11,-68,6,5,'#10182f');rect(8,-68,6,5,'#10182f');rect(-5,-56,13,3,'#7e3043');
@@ -109,17 +119,17 @@ for(let b of props){if(b.broken)continue;let dx=(b.x-p.x)*p.facing,dy=Math.abs(b
 
 function killEnemy(e,p){e.dead=true;e.life=0;p.score+=e.type==='boss'?5000:500;if(e.type==='boss'){p.score+=2000;effects.push({x:e.x,y:e.y-90,z:0,life:1,max:1,text:'VICTORY!',size:42,color:'#ffef39'})}}
 
-function updateEnemy(e,dt){if(e.dead)return;if(e.grabbed){e.stun-=dt;return}if(e.hitFlash>0)e.hitFlash-=dt;if(e.stun>0)e.stun-=dt;if(e.knock>0){e.x+=e.vx*dt;e.vx*=.92;e.knock-=dt;if(e.knock<=0&&e.vx){e.vx=0}}else{let target=players[Math.floor((e.x+pHash(e.y)+time)%players.length)]||players[0];if(target){let dx=target.x-e.x,dy=target.y-e.y,dist=Math.hypot(dx,dy);e.facing=dx<0?-1:1;if(dist>e.type==='boss'?78:50){let sp=e.speed*(e.type==='fast'?1.15:1);e.x+=clamp(dx,-1,1)*sp*dt;e.y+=clamp(dy,-1,1)*sp*.75*dt;e.walk+=dt*8}else if(e.attack<=0){e.attack=e.type==='boss'?1.15:1.0;e.stun=.15;target.life-=e.type==='boss'?15:7;target.hitFlash=.18;target.inv=.65;shake=8;tone(65,.09,'sawtooth',.13,-20);if(target.life<=0){target.life=100;target.lives--;if(target.lives<0)state=states.GAMEOVER}}}}e.attack-=dt;e.x=clamp(e.x,30,W-30);e.y=clamp(e.y,465,groundBottom)}
+function updateEnemy(e,dt){if(e.dead)return;if(e.grabbed){e.stun-=dt;return}if(e.hitFlash>0)e.hitFlash-=dt;if(e.stun>0)e.stun-=dt;if(e.knock>0){e.x+=e.vx*dt;e.vx*=.92;e.knock-=dt;if(e.knock<=0&&e.vx){e.vx=0}}else{let living=players.filter(p=>p.lives>=0);let target=living.length?living[Math.floor((e.x+pHash(e.y)+time)%living.length)]||living[0]:null;if(target){let dx=target.x-e.x,dy=target.y-e.y,dist=Math.hypot(dx,dy);e.facing=dx<0?-1:1;if(dist>e.type==='boss'?78:50){let sp=e.speed*(e.type==='fast'?1.15:1);e.x+=clamp(dx,-1,1)*sp*dt;e.y+=clamp(dy,-1,1)*sp*.75*dt;e.walk+=dt*8}else if(e.attack<=0){e.attack=e.type==='boss'?1.15:1.0;e.stun=.15;if(target.inv<=0){target.life-=e.type==='boss'?15:7;target.hitFlash=.18;target.inv=.65;shake=8;tone(65,.09,'sawtooth',.13,-20);if(target.life<=0){target.lives--;if(target.lives<0){target.dead=true}else{target.life=100;target.x=260+(target.id*70);target.y=groundBottom-20}}if(players.every(p=>p.dead||p.lives<0))state=states.GAMEOVER}}}}e.attack-=dt;e.x=clamp(e.x,30,W-30);e.y=clamp(e.y,465,groundBottom)}
 function pHash(n){return (Math.floor(n*13)%players.length)}
 
 function updateItems(dt){for(let i of items){i.z+=i.vz*dt;i.vz-=500*dt;if(i.z<0)i.z=0;for(let p of players){if(Math.hypot(p.x-i.x,p.y-i.y)<35){if(i.type==='burger'||i.type==='drink'){p.life=clamp(p.life+(i.type==='burger'?30:20),0,100);tone(520,.12,'square',.07,300)}else p.weapon=10;effects.push({x:i.x,y:i.y-20,z:0,life:.6,max:.6,text:i.type==='weapon'?'PIPE!':'+HP',size:24,color:'#62ff78'});i.dead=true}}}items=items.filter(i=>!i.dead)}
 
-function update(dt){time+=dt;music();if(state===states.MENU){if(just.KeyJ||just.Enter){initAudio();resetGame()}return}
+function update(dt){time+=dt;music();if(state===states.MENU){if(just.KeyJ||just.Enter||just.Space){initAudio();state=states.SELECT}return}
 if(state===states.SELECT){if(just.KeyA||just.ArrowLeft)menuCursor=menuCursor?0:1;if(just.KeyD||just.ArrowRight)menuCursor=menuCursor?0:1;if(just.KeyW||just.KeyS)mode=mode===1?2:1;if(just.KeyJ||just.Enter)resetGame();return}
 if(state===states.GAMEOVER){if(just.KeyJ||just.Enter)state=states.MENU;return}
 if(state!==states.GAME)return;gameTime+=dt;for(let p of players)movePlayer(p,dt);for(let e of enemies)updateEnemy(e,dt);updateItems(dt);enemies=enemies.filter(e=>!e.dead||e.y>0);for(let e of enemies)e.hitFlash=Math.max(0,(e.hitFlash||0)-dt);
 for(let ef of effects){ef.life-=dt;ef.y-=dt*20}effects=effects.filter(e=>e.life>0);shake*=.85;if(shake<.2)shake=0;
-let alive=enemies.filter(e=>!e.dead).length;if(alive===0&&!clearTimer){clearTimer=4;effects.push({x:W/2,y:H*.36,z:0,life:1.5,max:1.5,text:'¡ZONA LIMPIA!',size:38,color:'#58f1ff'});tone(196,.12,'square',.08,220)}if(clearTimer>0){clearTimer-=dt;if(clearTimer<=0){zone++;if(zone>=3){zone=0;stage++;if(stage>3){stage=3;}}props=[];for(let i=0;i<7;i++)props.push({type:'barrel',x:300+i*150,y:rnd(480,620),hp:2,broken:false});spawnWave()}}
+let alive=enemies.filter(e=>!e.dead).length;if(alive===0&&!clearTimer){clearTimer=4;let bossDefeated=stage===3&&zone===2&&enemies.some(e=>e.type==='boss'&&e.dead);effects.push({x:W/2,y:H*.36,z:0,life:1.5,max:1.5,text:bossDefeated?'¡VICTORIA!':'¡ZONA LIMPIA!',size:38,color:'#58f1ff'});tone(bossDefeated?261:196,.12,'square',.08,220);if(bossDefeated)clearTimer=6}if(clearTimer>0){clearTimer-=dt;if(clearTimer<=0){let bossDefeated=stage===3&&zone===2&&enemies.some(e=>e.type==='boss'&&e.dead);if(bossDefeated){state=states.GAMEOVER;menuCursor=0}else{zone++;if(zone>=3){zone=0;stage++;if(stage>3)stage=3}props=[];for(let i=0;i<7;i++)props.push({type:'barrel',x:300+i*150,y:rnd(480,620),hp:2,broken:false});spawnWave()}}}
 }
 
 function render(){ctx.save();ctx.clearRect(0,0,W,H);if(shake){ctx.translate(rnd(-shake,shake),rnd(-shake,shake))}if(state===states.MENU){drawMenu()}else if(state===states.SELECT){drawSelect()}else{drawSky();drawDeck();let draws=[];for(let p of props)draws.push({y:p.y,fn:drawProps});drawProps();drawItems();for(let e of enemies)draws.push({y:e.y,fn:()=>drawEnemy(e)});for(let p of players)draws.push({y:p.y,fn:()=>drawPlayer(p)});draws.sort((a,b)=>a.y-b.y);for(let d of draws)d.fn();drawEffects();hud();if(state===states.GAMEOVER)drawGameOver()}ctx.restore();for(let k in just)delete just[k]}
